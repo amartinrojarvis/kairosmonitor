@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.6.0
+
+- Panel más compacto y sin tarjetas pesadas. GPU, RAM y tokens/s se leen de un vistazo; modelo, contexto y consumidores se agrupan en Inferencia, y los recursos del equipo en Sistema.
+- Hora de la última lectura junto al estado de conexión, historial de tokens/s con su máximo reciente, gráfico semanal de GPT con el límite y el margen o exceso, y catálogo OpenAI con recuento de modelos.
+- La última lectura válida se mantiene visible mientras llegan datos nuevos y tras un fallo temporal aislado. Si el fallo persiste o no es temporal, se muestra el error.
+
 ## 0.5.2
 
 - Historial de tokens/s encima del gráfico de uso semanal de ChatGPT en el desplegable, manteniendo la altura del panel y los controles inferiores.

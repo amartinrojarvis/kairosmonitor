@@ -10,12 +10,62 @@ use std::{
 };
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum ReadError {
+    Transient(String),
+    Http(isize),
+    Invalid(String),
+}
+
+impl ReadError {
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Transient(_) | Self::Http(408 | 429 | 500..=599))
+    }
+
+    #[allow(non_upper_case_globals)]
+    fn transport(error: &NSError) -> Self {
+        let message = format!("El servidor no responde · {}", error.localizedDescription());
+        if &*error.domain() == unsafe { NSURLErrorDomain }
+            && matches!(
+                error.code(),
+                NSURLErrorTimedOut
+                    | NSURLErrorCannotFindHost
+                    | NSURLErrorCannotConnectToHost
+                    | NSURLErrorNetworkConnectionLost
+                    | NSURLErrorDNSLookupFailed
+                    | NSURLErrorNotConnectedToInternet
+            )
+        {
+            Self::Transient(message)
+        } else {
+            Self::Invalid(message)
+        }
+    }
+}
+
+impl From<ReadError> for String {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Transient(message) | ReadError::Invalid(message) => message,
+            ReadError::Http(status) => format!("El servidor no responde · Error HTTP {status}"),
+        }
+    }
+}
+
+fn oversized(limit: usize) -> ReadError {
+    ReadError::Invalid(format!(
+        "El servidor no responde · La respuesta supera {} MiB",
+        limit / 1024 / 1024
+    ))
+}
+
 struct Transfer {
     id: usize,
     limit: usize,
     bytes: Vec<u8>,
-    error: Option<String>,
-    sender: mpsc::Sender<Result<Vec<u8>, String>>,
+    error: Option<ReadError>,
+    sender: mpsc::Sender<Result<Vec<u8>, ReadError>>,
 }
 #[derive(Default)]
 struct NetworkIvars {
@@ -42,9 +92,7 @@ define_class!(
                 .is_some_and(|t| t.id == task.taskIdentifier())
             {
                 let transfer = guard.take().unwrap();
-                let error = transfer
-                    .error
-                    .or_else(|| error.map(|e| e.localizedDescription().to_string()));
+                let error = transfer.error.or_else(|| error.map(ReadError::transport));
                 let result = error.map_or_else(|| Ok(transfer.bytes), Err);
                 let _ = transfer.sender.send(result);
             }
@@ -62,13 +110,15 @@ define_class!(
             let mut guard = self.ivars().transfer.lock().unwrap();
             let allow = if let Some(t) = guard.as_mut().filter(|t| t.id == task.taskIdentifier()) {
                 if response.expectedContentLength() > t.limit as i64 {
-                    t.error = Some(format!("La respuesta supera {} MiB", t.limit / 1024 / 1024));
+                    t.error = Some(oversized(t.limit));
                 } else if let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() {
                     if !(200..300).contains(&http.statusCode()) {
-                        t.error = Some(format!("Error HTTP {}", http.statusCode()));
+                        t.error = Some(ReadError::Http(http.statusCode()));
                     }
                 } else {
-                    t.error = Some("Respuesta HTTP no válida".into());
+                    t.error = Some(ReadError::Invalid(
+                        "El servidor no responde · Respuesta HTTP no válida".into(),
+                    ));
                 }
                 t.error.is_none()
             } else {
@@ -86,7 +136,7 @@ define_class!(
             let mut guard = self.ivars().transfer.lock().unwrap();
             if let Some(t) = guard.as_mut().filter(|t| t.id == task.taskIdentifier()) {
                 if t.bytes.len().saturating_add(data.length()) > t.limit {
-                    t.error = Some(format!("La respuesta supera {} MiB", t.limit / 1024 / 1024));
+                    t.error = Some(oversized(t.limit));
                     task.cancel();
                 } else if t.error.is_none() {
                     // The immutable NSData is alive for the full callback; bytes are copied now.
@@ -129,9 +179,9 @@ impl Client {
     }
     pub fn probe(&self, c: &Config) -> Result<Sample, String> {
         self.endpoint.borrow_mut().take();
-        self.fetch(c)
+        self.fetch(c).map_err(String::from)
     }
-    pub fn fetch(&self, c: &Config) -> Result<Sample, String> {
+    pub fn fetch(&self, c: &Config) -> Result<Sample, ReadError> {
         let cached = self
             .endpoint
             .borrow()
@@ -141,14 +191,19 @@ impl Client {
         let endpoints = if let Some(endpoint) = cached {
             vec![endpoint]
         } else {
-            endpoint_candidates(&c.url)?
+            endpoint_candidates(&c.url).map_err(ReadError::Invalid)?
         };
         let mut last_error = String::from("Sin respuesta compatible");
         for endpoint in endpoints {
             let bytes = match self.get(&endpoint, c.timeout) {
                 Ok(bytes) => bytes,
-                Err(e) if e.contains("HTTP 404") || e.contains("HTTP 405") => { last_error = e; continue; }
-                Err(e) if e.contains("HTTP 401") || e.contains("HTTP 403") => return Err("El servidor requiere autorización (HTTP 401/403). Esta versión admite endpoints accesibles sin clave API.".into()),
+                Err(e @ ReadError::Http(404 | 405)) => {
+                    last_error = e.into();
+                    continue;
+                }
+                Err(ReadError::Http(401 | 403)) => {
+                    return Err(ReadError::Invalid("El servidor requiere autorización (HTTP 401/403). Esta versión admite endpoints accesibles sin clave API.".into()));
+                }
                 Err(e) => return Err(e),
             };
             let host = NSURL::URLWithString(&NSString::from_str(&endpoint))
@@ -172,9 +227,9 @@ impl Client {
                 Err(e) => last_error = e,
             }
         }
-        Err(format!(
+        Err(ReadError::Invalid(format!(
             "No se detectó un endpoint de Kairos ni un catálogo /v1/models · {last_error}"
-        ))
+        )))
     }
     fn fetch_usage(&self, base: &str, timeout: u64) -> serde_json::Value {
         if let Some((key, fetched, data)) = self.usage_cache.borrow().as_ref()
@@ -193,8 +248,8 @@ impl Client {
             Some((base.into(), std::time::Instant::now(), data.clone()));
         data
     }
-    fn get(&self, endpoint: &str, timeout: u64) -> Result<Vec<u8>, String> {
-        self.get_bounded(endpoint, timeout, MAX_BYTES)
+    fn get(&self, endpoint: &str, timeout: u64) -> Result<Vec<u8>, ReadError> {
+        self.request(endpoint, timeout, MAX_BYTES)
     }
     pub fn get_bounded(
         &self,
@@ -202,7 +257,11 @@ impl Client {
         timeout: u64,
         limit: usize,
     ) -> Result<Vec<u8>, String> {
-        let url = NSURL::URLWithString(&NSString::from_str(endpoint)).ok_or("URL no válida")?;
+        self.request(endpoint, timeout, limit).map_err(String::from)
+    }
+    fn request(&self, endpoint: &str, timeout: u64, limit: usize) -> Result<Vec<u8>, ReadError> {
+        let url = NSURL::URLWithString(&NSString::from_str(endpoint))
+            .ok_or_else(|| ReadError::Invalid("URL no válida".into()))?;
         let request = NSURLRequest::requestWithURL_cachePolicy_timeoutInterval(
             &url,
             NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData,
@@ -221,12 +280,13 @@ impl Client {
         // A total deadline also covers a server that keeps dribbling partial data.
         let result = receiver.recv_timeout(std::time::Duration::from_secs(timeout));
         match result {
-            Ok(Ok(bytes)) => Ok(bytes),
-            Ok(Err(e)) => Err(format!("El servidor no responde · {e}")),
+            Ok(result) => result,
             Err(_) => {
                 task.cancel();
                 self.delegate.ivars().transfer.lock().unwrap().take();
-                Err("El servidor no responde · tiempo de espera agotado".into())
+                Err(ReadError::Transient(
+                    "El servidor no responde · tiempo de espera agotado".into(),
+                ))
             }
         }
     }
@@ -299,16 +359,24 @@ mod tests {
     fn native_http_rejects_errors_oversize_and_timeouts() {
         objc2::rc::autoreleasepool(|_| {
             let client = Client::new();
-            for (bytes, delay, expected) in [
+            for (bytes, delay, expected, transient) in [
                 (
                     b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n".to_vec(),
                     Duration::ZERO,
                     "503",
+                    true,
+                ),
+                (
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_vec(),
+                    Duration::ZERO,
+                    "requiere autorización",
+                    false,
                 ),
                 (
                     b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nbad".to_vec(),
                     Duration::ZERO,
                     "JSON",
+                    false,
                 ),
                 (
                     format!(
@@ -319,16 +387,20 @@ mod tests {
                     .into_bytes(),
                     Duration::ZERO,
                     "2 MiB",
+                    false,
                 ),
                 (
                     Vec::new(),
                     Duration::from_millis(1200),
                     "El servidor no responde",
+                    true,
                 ),
             ] {
                 let (c, thread) = server(bytes, delay);
                 let error = client.fetch(&c).unwrap_err();
                 thread.join().unwrap();
+                assert_eq!(error.is_transient(), transient, "{error:?}");
+                let error = String::from(error);
                 assert!(error.contains(expected), "expected {expected}: {error}");
             }
             // A chunked response with no declared size must also be bounded.
@@ -341,7 +413,7 @@ mod tests {
             response.extend(body);
             response.extend(b"\r\n0\r\n\r\n");
             let (c, thread) = server(response, Duration::ZERO);
-            assert!(client.fetch(&c).unwrap_err().contains("2 MiB"));
+            assert!(String::from(client.fetch(&c).unwrap_err()).contains("2 MiB"));
             thread.join().unwrap();
         });
     }

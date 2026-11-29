@@ -6,7 +6,7 @@ Monitor nativo para la barra de menús de macOS, escrito en Rust y AppKit. Telem
 
 ## Descargar e instalar
 
-[Descargar KairosMonitor 0.5.2 para Apple Silicon](https://github.com/amartinrojarvis/kairosmonitor/releases/download/v0.5.2/KairosMonitor-0.5.2-arm64.dmg) · [Todas las versiones](https://github.com/amartinrojarvis/kairosmonitor/releases)
+[Descargar KairosMonitor 0.6.0 para Apple Silicon](https://github.com/amartinrojarvis/kairosmonitor/releases/download/v0.6.0/KairosMonitor-0.6.0-arm64.dmg) · [Todas las versiones](https://github.com/amartinrojarvis/kairosmonitor/releases)
 
 1. Abre el DMG y arrastra **KairosMonitor.app** a **Applications / Aplicaciones**.
 2. Abre la app. En el primer arranque aparecen los ajustes de conexión.
@@ -39,7 +39,7 @@ Esta versión no tiene campo para clave API: los endpoints que requieren autoriz
 ## Barra y avisos
 
 - Clic izquierdo: abre o cierra el panel. Escape o clic fuera lo cierran.
-- El panel tiene una fila inferior separada con botones nativos de Refrescar, Dashboard, Actualizaciones, Ajustes y Salir. Sus iconos, fondos y áreas de clic permanecen visibles en todos los modos.
+- El panel compacto destaca GPU, RAM y tokens/s. Separa los detalles de **Inferencia** y **Sistema** de los gráficos y muestra la hora de la última lectura junto al estado de conexión. Los botones nativos de Refrescar, Dashboard, Actualizaciones, Ajustes y Salir permanecen visibles en el pie.
 - Clic derecho: abre el dashboard. Clic central: actualiza la lectura.
 - GPU, RAM, tokens/s y uso semanal de GPT se pueden mostrar por separado desde Ajustes; debe quedar al menos una métrica visible en el modo Kairos.
 - **Ancho fijo y compacto** para las métricas elegidas, cifras alineadas a la derecha y márgenes exteriores de 4 puntos. Cambiar cifras, entrar en aviso o perder la conexión no desplaza los demás widgets. Cambiar las métricas visibles o el tipo de servidor sí cambia el espacio necesario.
@@ -64,7 +64,7 @@ La cifra de GPU avisa por uso o temperatura, tomando el nivel más alto. La RAM 
 - Un trabajador de red, una petición simultánea, timeout por petición y respuesta limitada a 2 MiB, incluso con transferencia fragmentada.
 - Temporizador de un solo disparo, con tolerancia para agrupar despertares; sin sondeo periódico de la interfaz.
 - La imagen de la barra se regenera cuando cambia su contenido, estado de alerta o configuración; el panel cerrado no se redibuja.
-- Historial acotado: 44 lecturas por defecto, configurable de 8 a 600. Los errores borran la lectura actual y dejan huecos en el historial.
+- Historial acotado: 44 lecturas por defecto, configurable de 8 a 600. Mientras se consulta el servidor, se sigue mostrando la última lectura válida, sin cambiar su hora. Un fallo temporal aislado no oculta los datos; si la siguiente consulta también falla, o la primera devuelve un error no temporal, se muestra el error y el historial deja un hueco.
 
 La frecuencia predeterminada es 5 s con el panel cerrado y 2 s abierto; puedes aumentar los intervalos para consultar menos. El consumo real depende del servidor, del intervalo y de si el panel está abierto.
 

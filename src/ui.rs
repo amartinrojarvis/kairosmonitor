@@ -2,6 +2,7 @@ use crate::{
     config::Config,
     drawing::{self, rect},
     model::{self, Sample},
+    network::ReadError,
 };
 use objc2::AnyThread;
 use objc2::{
@@ -27,6 +28,7 @@ pub struct State {
     pub error: String,
     pub updated: String,
     pub history: VecDeque<(Instant, f64)>,
+    missed_poll: bool,
     clock: Retained<NSDateFormatter>,
 }
 impl State {
@@ -41,9 +43,24 @@ impl State {
             error: "esperando lectura…".into(),
             updated: String::new(),
             history: VecDeque::new(),
+            missed_poll: false,
         }
     }
+    fn apply_poll(&mut self, result: Result<Sample, ReadError>) -> bool {
+        // Keep the last successful reading for one failed poll without redrawing.
+        if matches!(&result, Err(error) if error.is_transient())
+            && self.sample.is_some()
+            && !self.missed_poll
+        {
+            self.missed_poll = true;
+            return false;
+        }
+        self.apply(result.map_err(String::from));
+        true
+    }
+
     fn apply(&mut self, result: Result<Sample, String>) {
+        self.missed_poll = false;
         match result {
             Ok(s) => {
                 self.kind = Some(s.kind);
@@ -196,7 +213,7 @@ struct AppIvars {
     popover: OnceCell<Retained<NSPopover>>,
     panel: OnceCell<Retained<PanelView>>,
     tx: Sender<WorkerRequest>,
-    rx: Receiver<(u64, Result<Sample, String>)>,
+    rx: Receiver<(u64, Result<Sample, ReadError>)>,
     revision: Cell<u64>,
     probe_rx: Receiver<ProbeReply>,
     update_rx: Receiver<UpdateReply>,
@@ -400,8 +417,9 @@ impl App {
                 self.refresh();
                 return;
             }
-            iv.state.borrow_mut().apply(result);
-            self.redraw();
+            if iv.state.borrow_mut().apply_poll(result) {
+                self.redraw();
+            }
             self.schedule();
         }
     }
@@ -565,6 +583,7 @@ impl App {
                 state.sample = None;
                 state.kind = None;
                 state.history.clear();
+                state.missed_poll = false;
                 state.error = "esperando lectura…".into();
             }
             state.config = config;
@@ -791,39 +810,39 @@ fn footer_buttons(
             "Refrescar",
             "arrow.clockwise",
             20.,
-            116.,
+            96.,
             sel!(refresh:),
             "Consultar las métricas ahora",
         ),
         (
             "Dashboard",
             "arrow.up.right.square",
-            144.,
             120.,
+            105.,
             sel!(dashboard:),
             "Abrir el dashboard en el navegador",
         ),
         (
             "Actualizaciones",
             "arrow.down.circle",
-            272.,
-            174.,
+            229.,
+            135.,
             sel!(updates:),
             "Buscar e instalar nuevas versiones",
         ),
         (
             "Ajustes",
             "gearshape",
-            454.,
-            100.,
+            368.,
+            85.,
             sel!(settings:),
             "Configurar Kairos Monitor",
         ),
         (
             "Salir",
             "power",
-            562.,
-            78.,
+            457.,
+            63.,
             sel!(quit:),
             "Cerrar Kairos Monitor",
         ),
@@ -1117,4 +1136,52 @@ pub fn snapshot_native_bar(
     .unwrap();
     assert!(data.writeToFile_atomically(&NSString::from_str(path), true));
     NSStatusBar::systemStatusBar().removeStatusItem(&status);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metrics(percent: u8) -> Result<Sample, ReadError> {
+        let body = format!(r#"{{"memory":{{"percent":{percent}}}}}"#);
+        Sample::parse(body.as_bytes(), "auto").map_err(ReadError::Invalid)
+    }
+
+    #[test]
+    fn polling_keeps_last_reading_until_a_second_transient_failure() {
+        objc2::rc::autoreleasepool(|_| {
+            let mut state = State::new(Config::default());
+            state.apply_poll(metrics(20));
+            let updated = state.updated.clone();
+
+            state.apply_poll(Err(ReadError::Http(503)));
+            assert_eq!(state.sample.as_ref().unwrap().n("/memory/percent"), 20.);
+            assert_eq!(state.updated, updated);
+            assert_eq!(state.history.len(), 1);
+
+            state.apply_poll(metrics(30));
+            state.apply_poll(Err(ReadError::Http(503)));
+            assert_eq!(state.sample.as_ref().unwrap().n("/memory/percent"), 30.);
+
+            state.apply_poll(Err(ReadError::Http(503)));
+            assert!(state.sample.is_none());
+            assert!(state.summary().contains("HTTP 503"));
+            assert_eq!(state.history.back().unwrap().1, -1.);
+        });
+    }
+
+    #[test]
+    fn polling_shows_errors_without_a_reading_or_when_response_is_invalid() {
+        objc2::rc::autoreleasepool(|_| {
+            let mut state = State::new(Config::default());
+            state.apply_poll(Err(ReadError::Http(503)));
+            assert!(state.sample.is_none());
+            assert!(state.summary().contains("HTTP 503"));
+
+            state.apply_poll(metrics(20));
+            state.apply_poll(Err(ReadError::Invalid("JSON inválido".into())));
+            assert!(state.sample.is_none());
+            assert!(state.summary().contains("JSON inválido"));
+        });
+    }
 }

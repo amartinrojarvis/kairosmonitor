@@ -9,7 +9,7 @@ VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
 [[ "$(git remote get-url origin)" == "https://github.com/$REPO.git" ]] || { echo 'El remoto origin no es el repositorio oficial.' >&2; exit 1; }
 command -v gh >/dev/null || { echo 'Se necesita GitHub CLI (gh) autenticada.' >&2; exit 1; }
 if git rev-parse "refs/tags/v$VERSION" >/dev/null 2>&1; then echo 'El tag ya existe; incrementa la versión.' >&2; exit 1; fi
-gh auth status >/dev/null
+gh auth status --active --hostname github.com >/dev/null
 LATEST=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
 python3 - "$VERSION" "$LATEST" <<'PYVERSION'
 import sys

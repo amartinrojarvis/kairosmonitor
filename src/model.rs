@@ -371,7 +371,7 @@ pub fn uptime(n: f64) -> String {
 }
 pub use crate::network::Client;
 pub fn fetch(c: &Config) -> Result<Sample, String> {
-    objc2::rc::autoreleasepool(|_| Client::new().fetch(c))
+    objc2::rc::autoreleasepool(|_| Client::new().fetch(c).map_err(String::from))
 }
 #[cfg(test)]
 mod tests {
