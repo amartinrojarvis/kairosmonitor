@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.7.0
+
+- Panel nativo en gris grafito adaptado a Kairos Dash con acentos suaves, logos locales, indicadores circulares y detección de ULTRA, MAX, PRO y CREATIVO.
+- Actividad de Glimmer, ComfyUI y Kairos Voz. Creativo sin inferencia muestra la cola y la voz en primer plano.
+- Gráficas independientes de generación y prefill, tiempo hasta el primer token y avisos cuando Dash no puede confirmar el motor.
+- Símbolo de OpenAI y varita de Creativo en la barra de ancho fijo. La vista previa de Ajustes usa el mismo dibujo.
+- Sin nuevas consultas con el panel cerrado. El estado de perfiles utiliza una caché y el trabajador de red existente.
+
 ## 0.6.0
 
 - Panel más compacto y sin tarjetas pesadas. GPU, RAM y tokens/s se leen de un vistazo; modelo, contexto y consumidores se agrupan en Inferencia, y los recursos del equipo en Sistema.

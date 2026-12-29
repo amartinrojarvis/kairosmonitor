@@ -6,7 +6,7 @@ Monitor nativo para la barra de menús de macOS, escrito en Rust y AppKit. Telem
 
 ## Descargar e instalar
 
-[Descargar KairosMonitor 0.6.0 para Apple Silicon](https://github.com/amartinrojarvis/kairosmonitor/releases/download/v0.6.0/KairosMonitor-0.6.0-arm64.dmg) · [Todas las versiones](https://github.com/amartinrojarvis/kairosmonitor/releases)
+[Descargar KairosMonitor 0.7.0 para Apple Silicon](https://github.com/amartinrojarvis/kairosmonitor/releases/download/v0.7.0/KairosMonitor-0.7.0-arm64.dmg) · [Todas las versiones](https://github.com/amartinrojarvis/kairosmonitor/releases)
 
 1. Abre el DMG y arrastra **KairosMonitor.app** a **Applications / Aplicaciones**.
 2. Abre la app. En el primer arranque aparecen los ajustes de conexión.
@@ -26,9 +26,15 @@ La distribución actual tiene firma **ad hoc**, sin Developer ID ni notarizació
 | `http://servidor:8000/v1` | Consulta `/v1/models`. |
 | `https://servidor/prefijo/v1/models` | Utiliza exactamente ese endpoint; admite rutas de proxy. |
 
-**Kairos**: descubre los modelos activos, evita duplicados y alias de enrutamiento, y selecciona automáticamente el servicio asociado al rendimiento publicado. El panel sitúa el historial de tokens/s encima del gráfico semanal de GPT de Kairos Dash (uso real frente al límite proporcional al tiempo, marcas de días, margen o exceso y reinicio) y muestra GPU, temperatura, potencia, RAM, swap, rendimiento, CPU, carga, red, disco, modelo, contexto, consumidores e historial de tokens/s. Los servicios detenidos no conservan rendimiento antiguo.
+**Kairos** descubre los modelos y muestra el perfil confirmado por Dash. Si no hay modelo activo y Dash facilita su configuración, el panel muestra los modelos de cada perfil. La franja **ULTRA · MAX · PRO · CREATIVO** es informativa. Para cambiar el perfil, abre **Dashboard**. Al cambiar de motor, el historial vuelve a empezar. Si la ruta es ambigua, el panel muestra los candidatos sin seleccionar un perfil.
 
-**GPT / Codex**: el indicador `✦` muestra el porcentaje semanal usado, leído de `/api/chatgpt/usage-limits` del mismo servidor Kairos, con los prefijos de proxy conservados. Se consulta cada 15 segundos como máximo, comparte sesión y trabajador con las métricas y no requiere credenciales locales de Codex. Si la fuente falla o la sesión de Kairos caduca, se indica que no hay lectura oficial; el hardware sigue visible. Los avisos suaves afectan solo al porcentaje (70 % aviso, 90 % crítico, como Dash). El gráfico compara consumo oficial y presupuesto proporcional; este último describe el tiempo transcurrido, no estima tokens ni consumo.
+<img src="docs/images/ultra.png" width="370" alt="ULTRA con generación y prefill"> <img src="docs/images/creativo.png" width="370" alt="CREATIVO con ComfyUI y Kairos Voz">
+
+*Capturas con datos de ejemplo.* El panel separa generación y prefill, con sus máximos recientes, peticiones, consumidores, contexto y tiempo hasta el primer token (TTFT) cuando están disponibles. Los indicadores circulares resumen GPU, memoria, CPU y disco. Pasa el puntero sobre el panel para ver detalles de memoria, temperatura y Tailscale.
+
+**Creativo** distingue el estado del controlador de la actividad de Glimmer, ComfyUI y Kairos Voz. Con Creativo activo y sin inferencia de texto, la actividad audiovisual ocupa el lugar de las gráficas. Una varita sustituye al rayo de tokens/s en la barra mientras Creativo está activo. La cifra conserva su significado y se muestra un guion si falta lectura.
+
+**GPT / Codex**: el símbolo de OpenAI muestra el porcentaje semanal usado, leído de `/api/chatgpt/usage-limits` del mismo servidor Kairos, con los prefijos de proxy conservados. Se consulta cada 15 segundos como máximo, comparte sesión y trabajador con las métricas y no requiere credenciales locales de Codex. Si la fuente falla o la sesión de Kairos caduca, se indica que no hay lectura oficial; el hardware sigue visible. Los avisos suaves afectan solo al porcentaje (70 % aviso, 90 % crítico, como Dash). El gráfico compara consumo oficial y presupuesto proporcional; este último describe el tiempo transcurrido, no estima tokens ni consumo.
 
 **OpenAI compatible**: descubre el catálogo publicado en `/v1/models`. La barra muestra el número de modelos y el panel sus nombres. Ese catálogo no incluye GPU, RAM ni tokens/s: para monitorizar esas métricas, utiliza el endpoint de Kairos. La prueba verifica acceso y formato del catálogo; no envía prompts ni ejecuta inferencias.
 
@@ -39,7 +45,7 @@ Esta versión no tiene campo para clave API: los endpoints que requieren autoriz
 ## Barra y avisos
 
 - Clic izquierdo: abre o cierra el panel. Escape o clic fuera lo cierran.
-- El panel compacto destaca GPU, RAM y tokens/s. Separa los detalles de **Inferencia** y **Sistema** de los gráficos y muestra la hora de la última lectura junto al estado de conexión. Los botones nativos de Refrescar, Dashboard, Actualizaciones, Ajustes y Salir permanecen visibles en el pie.
+- El panel muestra la hora de la última lectura junto al estado de conexión. Los botones nativos de Refrescar, Dashboard, Actualizaciones, Ajustes y Salir permanecen visibles en el pie.
 - Clic derecho: abre el dashboard. Clic central: actualiza la lectura.
 - GPU, RAM, tokens/s y uso semanal de GPT se pueden mostrar por separado desde Ajustes; debe quedar al menos una métrica visible en el modo Kairos.
 - **Ancho fijo y compacto** para las métricas elegidas, cifras alineadas a la derecha y márgenes exteriores de 4 puntos. Cambiar cifras, entrar en aviso o perder la conexión no desplaza los demás widgets. Cambiar las métricas visibles o el tipo de servidor sí cambia el espacio necesario.
@@ -61,6 +67,7 @@ La cifra de GPU avisa por uso o temperatura, tomando el nivel más alto. La RAM 
 - Binario exclusivo `arm64`, optimizado para tamaño, con LTO y símbolos de depuración eliminados.
 - Interfaz AppKit: sin navegador, Electron, fuentes empaquetadas ni servidor local.
 - Sesión HTTP nativa reutilizable, sin procesos `curl`, caché en disco ni cookies.
+- Logos locales en caché, sin descargas de imágenes. La consulta del perfil solo se inicia con el panel abierto. [Fuentes y caché](docs/CONEXION.md).
 - Un trabajador de red, una petición simultánea, timeout por petición y respuesta limitada a 2 MiB, incluso con transferencia fragmentada.
 - Temporizador de un solo disparo, con tolerancia para agrupar despertares; sin sondeo periódico de la interfaz.
 - La imagen de la barra se regenera cuando cambia su contenido, estado de alerta o configuración; el panel cerrado no se redibuja.

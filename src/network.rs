@@ -147,7 +147,14 @@ define_class!(
         }
     }
 );
+struct FamilyCache {
+    base: String,
+    observed: String,
+    fetched: std::time::Instant,
+    status: crate::profile::Status,
+}
 pub struct Client {
+    family_cache: RefCell<Option<FamilyCache>>,
     session: Retained<NSURLSession>,
     delegate: Retained<NetworkDelegate>,
     endpoint: RefCell<Option<(String, String)>>,
@@ -175,6 +182,7 @@ impl Client {
             delegate,
             endpoint: RefCell::new(None),
             usage_cache: RefCell::new(None),
+            family_cache: RefCell::new(None),
         }
     }
     pub fn probe(&self, c: &Config) -> Result<Sample, String> {
@@ -182,6 +190,9 @@ impl Client {
         self.fetch(c).map_err(String::from)
     }
     pub fn fetch(&self, c: &Config) -> Result<Sample, ReadError> {
+        self.read(c, false)
+    }
+    pub fn read(&self, c: &Config, open: bool) -> Result<Sample, ReadError> {
         let cached = self
             .endpoint
             .borrow()
@@ -218,6 +229,12 @@ impl Client {
                     if sample.kind == crate::model::ServerKind::Kairos
                         && let Some(base) = endpoint.strip_suffix("/api/metrics")
                     {
+                        if sample.data["modelFamilies"].is_null()
+                            && (sample.data["creative"]["version"] == 1
+                                || sample.data["trialTelemetry"].is_object())
+                        {
+                            sample.family = self.family(base, &sample, open);
+                        }
                         sample.data["chatgptUsage"] = self.fetch_usage(base, c.timeout);
                     }
                     sample.endpoint = endpoint.clone();
@@ -230,6 +247,48 @@ impl Client {
         Err(ReadError::Invalid(format!(
             "No se detectó un endpoint de Kairos ni un catálogo /v1/models · {last_error}"
         )))
+    }
+    fn family(&self, base: &str, sample: &Sample, open: bool) -> crate::profile::Status {
+        if !open && self.family_cache.borrow().is_none() {
+            return Default::default();
+        }
+        // Reuse only while the observed engine, model and creative session agree.
+        let tp = &sample.data["vllmThroughput"];
+        let obs = &sample.data["trialTelemetry"]["observation"];
+        let observed = format!(
+            "{}:{}:{}:{}:{}:{}",
+            obs["state"],
+            obs["runtime"]["family"],
+            tp["processStart"],
+            tp["model"],
+            tp["ready"],
+            sample.data["creative"]["effective"]
+        );
+        let mut cache = self.family_cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.base == base
+            && entry.observed == observed
+            && entry.fetched.elapsed().as_secs() < 10
+        {
+            return entry.status.clone();
+        }
+        *cache = None;
+        if !open {
+            return Default::default();
+        }
+        let status = self
+            .request(&format!("{base}/api/model-families/status"), 1, 128 * 1024)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .map(|v| crate::profile::Status::parse(&v))
+            .unwrap_or_default();
+        *cache = Some(FamilyCache {
+            base: base.into(),
+            observed,
+            fetched: std::time::Instant::now(),
+            status: status.clone(),
+        });
+        status
     }
     fn fetch_usage(&self, base: &str, timeout: u64) -> serde_json::Value {
         if let Some((key, fetched, data)) = self.usage_cache.borrow().as_ref()
@@ -463,6 +522,73 @@ mod tests {
             }
         });
         server.join().unwrap();
+    }
+    #[test]
+    fn profile_uses_the_proxy_prefix_and_only_polls_for_an_open_panel() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/proxy", listener.local_addr().unwrap());
+        let c = Config {
+            url: format!("{base}/api/metrics"),
+            timeout: 1,
+            ..Config::default()
+        };
+        let server = thread::spawn(move || {
+            for expected in [
+                "metrics",
+                "chatgpt/usage-limits",
+                "metrics",
+                "model-families/status",
+                "metrics",
+                "metrics",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                assert!(
+                    String::from_utf8(request)
+                        .unwrap()
+                        .starts_with(&format!("GET /proxy/api/{expected} "))
+                );
+                let body = match expected {
+                    "metrics" => {
+                        r#"{"memory":{"percent":34},"creative":{"version":1,"state":"inactive"}}"#
+                    }
+                    "model-families/status" => {
+                        r#"{"activeFamily":"ultra","ultra":{"active":true}}"#
+                    }
+                    _ => "{}",
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        objc2::rc::autoreleasepool(|_| {
+            let client = Client::new();
+            assert_eq!(client.read(&c, false).unwrap().profile(), None);
+            for _ in 0..2 {
+                assert_eq!(
+                    client.read(&c, true).unwrap().profile(),
+                    Some(crate::profile::Profile::Ultra)
+                );
+            }
+            *client.family_cache.borrow_mut() = None;
+            assert_eq!(client.read(&c, false).unwrap().profile(), None);
+            server.join().unwrap();
+            let sample = Sample::parse(br#"{"memory":{"percent":10}}"#, "auto").unwrap();
+            assert!(client.family(&base, &sample, true).active.is_none());
+            assert!(client.family_cache.borrow().is_some());
+        });
     }
     #[test]
     fn weekly_usage_is_cached_and_failure_does_not_hide_metrics() {

@@ -1,8 +1,11 @@
+mod brands;
 mod config;
+mod creative;
 mod drawing;
 mod login;
 mod model;
 mod network;
+mod profile;
 mod settings;
 mod ui;
 mod update_window;
@@ -112,7 +115,11 @@ fn main() {
                     .or_else(|_| model::Sample::from_openai(&d, "Servidor de modelos"))
             })
         } else {
-            model::fetch(&config)
+            objc2::rc::autoreleasepool(|_| {
+                model::Client::new()
+                    .read(&config, value("--snapshot").is_some())
+                    .map_err(String::from)
+            })
         };
         if value("--snapshot-bar").is_some() && args.iter().any(|s| s == "--native") {
             ui::snapshot_native_bar(

@@ -221,7 +221,7 @@ impl Settings {
             ("interval", "Panel cerrado · s", 20., 70.),
             ("openInterval", "Panel abierto · s", 212., 70.),
             ("timeout", "Espera máxima · s", 20., 18.),
-            ("history", "Lecturas del gráfico", 212., 18.),
+            ("history", "Lecturas por gráfico", 212., 18.),
         ] {
             label(&refresh, mtm, title, rect(x, y + 27., 174., 16.), 11.);
             fields.push((
@@ -280,7 +280,7 @@ impl Settings {
         let graph = checkbox(
             &appearance,
             mtm,
-            "Mostrar gráfico de tokens/s en el panel",
+            "Gráficos de generación y prefill",
             rect(20., 8., 370., 24.),
         );
 

@@ -20,12 +20,15 @@ Guía oficial: https://support.apple.com/es-es/102445
 
 USO
 Clic izquierdo: panel. Clic derecho: dashboard. Clic central: actualizar.
-Solo la cifra afectada de GPU o RAM usa un color suave de aviso o crítico.
+El panel muestra el perfil confirmado por Kairos y la actividad de Glimmer,
+ComfyUI y Kairos Voz. Para cambiar el perfil, abre Dashboard.
+La varita junto a los tokens/s indica que Creativo está activo.
+Solo la cifra afectada de GPU, RAM o GPT usa un color suave de aviso o crítico.
 Puedes ajustar umbrales de uso de GPU, temperatura y memoria.
 La barra conserva un ancho fijo, márgenes compactos y resaltado nativo,
 sin marcos superpuestos ni saltos cuando cambian las cifras.
-En Ajustes puedes mostrar u ocultar GPU, RAM y tokens/s, cambiar los intervalos
-y desactivar el gráfico. Un intervalo mayor reduce las consultas de red.
+En Ajustes puedes mostrar u ocultar GPU, RAM, tokens/s y GPT, cambiar los
+intervalos y desactivar los gráficos. Un intervalo mayor reduce las consultas de red.
 
 CONEXIÓN
 Kairos: URL base o /api/metrics para telemetría y modelos activos.

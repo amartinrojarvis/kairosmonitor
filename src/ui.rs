@@ -27,7 +27,7 @@ pub struct State {
     pub kind: Option<model::ServerKind>,
     pub error: String,
     pub updated: String,
-    pub history: VecDeque<(Instant, f64)>,
+    pub history: VecDeque<(Instant, f64, f64)>,
     missed_poll: bool,
     clock: Retained<NSDateFormatter>,
 }
@@ -63,8 +63,15 @@ impl State {
         self.missed_poll = false;
         match result {
             Ok(s) => {
+                if let Some(previous) = &self.sample
+                    && (previous.current_model() != s.current_model()
+                        || previous.data["vllmThroughput"]["processStart"]
+                            != s.data["vllmThroughput"]["processStart"])
+                {
+                    self.history.clear();
+                }
                 self.kind = Some(s.kind);
-                self.history.push_back((Instant::now(), s.tps));
+                self.history.push_back((Instant::now(), s.tps, s.prefill()));
                 self.sample = Some(s);
                 self.error.clear();
                 self.updated = self.clock.stringFromDate(&NSDate::now()).to_string();
@@ -72,7 +79,7 @@ impl State {
             Err(e) => {
                 self.sample = None;
                 self.error = e;
-                self.history.push_back((Instant::now(), -1.));
+                self.history.push_back((Instant::now(), -1., -1.));
             }
         }
         while self.history.len() > self.config.history {
@@ -90,16 +97,36 @@ impl State {
                     );
                 }
                 let b = s.bar();
+                let mode = s.creative_mode();
+                let [glimmer, comfy, voice] = s.tools(mode);
+                let profile = s.profile().map(|p| p.label()).unwrap_or("Kairos");
+                let name = s
+                    .family
+                    .detail
+                    .as_deref()
+                    .or_else(|| s.current_model())
+                    .unwrap_or("Sin confirmar");
+                let consumers = if s.throughput().is_some() {
+                    format!(" · {}", s.consumers())
+                } else {
+                    String::new()
+                };
                 format!(
-                    "Kairos · GPU {} · RAM {} · {} tok/s. CPU {}. Modelo {}. {}\n{}\nGPT semanal: {}",
+                    "{profile} · {name}\nGPU {} · RAM {} · {} tok/s · CPU {}{consumers}\nCreativo · {} · Glimmer {glimmer} · ComfyUI {comfy} · Voz {voice}\nGPT semanal: {}{}",
                     b[0],
                     b[1],
                     b[2],
                     model::percent(s.n("/cpu/percent")),
-                    s.model_summary(),
-                    s.consumers(),
-                    s.alert_summary(&self.config),
-                    model::percent(crate::usage::used(s.usage()))
+                    mode.label(),
+                    model::percent(crate::usage::used(s.usage())),
+                    {
+                        let alerts = s.alert_summary(&self.config);
+                        if alerts.is_empty() {
+                            alerts
+                        } else {
+                            format!("\n{alerts}")
+                        }
+                    }
                 )
             }
             None => format!("Kairos · {}", self.error),
@@ -197,7 +224,7 @@ struct ProbeReply {
     result: Result<Sample, String>,
 }
 enum WorkerRequest {
-    Metrics(u64, Config),
+    Metrics(u64, Config, bool),
     Probe(Config),
     CheckUpdate,
     InstallUpdate(crate::updates::Release, std::path::PathBuf),
@@ -250,6 +277,7 @@ define_class!(
         #[unsafe(method(popoverDidShow:))]
         fn popover_opened(&self, _note: &NSNotification) {
             if let Some(b) = self.ivars().status.get().and_then(|s| s.button(self.mtm())) { b.highlight(true); }
+            self.redraw();
             self.refresh();
         }
         #[unsafe(method(popoverDidClose:))]
@@ -398,6 +426,7 @@ impl App {
             .send(WorkerRequest::Metrics(
                 iv.revision.get(),
                 iv.state.borrow().config.clone(),
+                iv.popover.get().is_some_and(|p| p.isShown()),
             ))
             .is_err()
         {
@@ -431,13 +460,21 @@ impl App {
         {
             settings.update_models(&state.config.url, sample);
         }
+        let summary = state.summary();
         if let Some(button) = iv.status.get().and_then(|s| s.button(self.mtm())) {
             let key = format!(
                 "{:?}:{:?}:{:?}:{:?}:{}:{}:{}:{:?}:{}:{}:{:?}",
                 state.sample.as_ref().map(Sample::bar),
                 state.sample.as_ref().map(|s| s.bar_alerts(&state.config)),
                 state.kind,
-                state.sample.as_ref().map(|s| &s.models),
+                state.sample.as_ref().map(|s| (
+                    if s.kind == model::ServerKind::OpenAI {
+                        s.models.len()
+                    } else {
+                        0
+                    },
+                    state.config.show_tps && s.creative_mode().active()
+                )),
                 state.config.show_gpu,
                 state.config.show_memory,
                 state.config.show_tps,
@@ -465,22 +502,44 @@ impl App {
                 }
                 *iv.last_bar.borrow_mut() = key;
             }
+
             button.setToolTip(Some(&NSString::from_str(&format!(
-                "{}\nIzquierdo: panel · Derecho: dashboard · Central: refrescar",
-                state.summary()
+                "{summary}\nIzquierdo: panel · Derecho: dashboard · Central: refrescar"
             ))));
-            button.setAccessibilityLabel(Some(&NSString::from_str(&state.summary())));
+            button.setAccessibilityLabel(Some(&NSString::from_str(&summary)));
         }
-        if let Some(panel) = iv.panel.get() {
-            if iv.popover.get().is_some_and(|p| p.isShown()) {
-                panel.setNeedsDisplay(true);
-            }
-            panel.setAccessibilityLabel(Some(&NSString::from_str(&state.summary())));
+        if let Some(panel) = iv.panel.get()
+            && iv.popover.get().is_some_and(|p| p.isShown())
+        {
+            panel.setNeedsDisplay(true);
+            panel.setAccessibilityLabel(Some(&NSString::from_str(&summary)));
             panel.setToolTip(
                 state
                     .sample
                     .as_ref()
-                    .map(|s| NSString::from_str(&s.model_summary()))
+                    .map(|s| {
+                        let mut tip = s.model_summary();
+                        if s.kind == model::ServerKind::Kairos {
+                            if let Some(ip) = s.data["tailscale"]["ips"][0].as_str() {
+                                tip.push_str(&format!("\nTailscale {ip}"));
+                            }
+                            if s.n("/memory/total") > 0. {
+                                tip.push_str(&format!(
+                                    "\nRAM {} de {} · {}",
+                                    model::gib(s.n("/memory/used")),
+                                    model::gib(s.n("/memory/total")),
+                                    model::percent(s.n("/memory/percent"))
+                                ));
+                            }
+                            if s.n("/temperature/max") >= 0. {
+                                tip.push_str(&format!(
+                                    "\nTemperatura máx. {} °C",
+                                    model::decimal(s.n("/temperature/max"))
+                                ));
+                            }
+                        }
+                        NSString::from_str(&tip)
+                    })
                     .as_deref(),
             );
         }
@@ -862,9 +921,10 @@ fn footer_buttons(
             drawing::FOOTER_BUTTON_HEIGHT,
         ));
         button.setBezelStyle(NSBezelStyle::Push);
-        button.setBordered(true);
+        button.setBordered(false);
+        button.setShowsBorderOnlyWhileMouseInside(true);
         button.setFont(Some(&NSFont::systemFontOfSize(12.)));
-        button.setContentTintColor(Some(&NSColor::labelColor()));
+        button.setContentTintColor(Some(&drawing::color("#BABFCA", 1.)));
         button.setToolTip(Some(&NSString::from_str(help)));
         button.setAccessibilityLabel(Some(&NSString::from_str(title)));
         if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -898,8 +958,8 @@ pub fn run(config: Config, config_path: std::path::PathBuf, show: bool, show_set
         let client = model::Client::new();
         while let Ok(request) = requests.recv() {
             let notification = match request {
-                WorkerRequest::Metrics(revision, config) => {
-                    let result = objc2::rc::autoreleasepool(|_| client.fetch(&config));
+                WorkerRequest::Metrics(revision, config, open) => {
+                    let result = objc2::rc::autoreleasepool(|_| client.read(&config, open));
                     if results.send((revision, result)).is_err() {
                         break;
                     }

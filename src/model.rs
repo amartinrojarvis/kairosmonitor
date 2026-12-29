@@ -9,6 +9,8 @@ pub enum ServerKind {
 #[derive(Debug, Clone)]
 pub struct Sample {
     pub data: Value,
+    pub family: crate::profile::Status,
+    received: std::time::Instant,
     pub tps: f64,
     pub kind: ServerKind,
     pub models: Vec<String>,
@@ -61,7 +63,8 @@ impl Sample {
                 .and_then(|items| {
                     items
                         .iter()
-                        .find(|v| v["model"].is_string() && v["model"] == tp["model"])
+                        .filter(|v| v["model"].is_string() && v["model"] == tp["model"])
+                        .max_by_key(|v| v["running"] != false)
                         .or_else(|| {
                             items.iter().find(|v| {
                                 v["running"] != false
@@ -80,7 +83,11 @@ impl Sample {
         let svc = data["services"]
             .as_array()
             .and_then(|a| a.iter().find(|v| v["id"] == selected_service));
-        if tp["ready"] == false || tp["ok"] == false || svc.is_some_and(|s| s["running"] == false) {
+        if tp["telemetry"]["stale"] == true
+            || tp["ready"] == false
+            || tp["ok"] == false
+            || svc.is_some_and(|s| s["running"] == false)
+        {
             tps = -1.;
         }
         if number(&data["memory"]["percent"]) < 0.
@@ -90,7 +97,9 @@ impl Sample {
             return Err("Sin métricas en la respuesta".into());
         }
         Ok(Self {
+            family: crate::profile::Status::parse(&data["modelFamilies"]),
             data,
+            received: std::time::Instant::now(),
             tps,
             kind: ServerKind::Kairos,
             models,
@@ -120,13 +129,41 @@ impl Sample {
         }
         let data = serde_json::json!({"hostname":host,"vllmThroughput":{"model":models.first().cloned().unwrap_or_default()}});
         Ok(Self {
+            family: Default::default(),
             data,
+            received: std::time::Instant::now(),
             tps: -1.,
             kind: ServerKind::OpenAI,
             models,
             selected_service: String::new(),
             endpoint: String::new(),
         })
+    }
+    pub fn age_ms(&self) -> f64 {
+        self.received.elapsed().as_secs_f64() * 1000.
+    }
+    pub fn throughput(&self) -> Option<&Value> {
+        let tp = &self.data["vllmThroughput"];
+        (tp.is_object()
+            && tp["telemetry"]["stale"] != true
+            && tp["ok"] != false
+            && self.active_service()["running"] != false)
+            .then_some(tp)
+    }
+    pub fn prefill(&self) -> f64 {
+        self.throughput()
+            .map_or(-1., |tp| number(&tp["prefillTps"]))
+    }
+    pub fn current_model(&self) -> Option<&str> {
+        let svc = self.active_service();
+        let tp = self.throughput().filter(|v| v["ready"] != false);
+        tp.and_then(|v| v["model"].as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                svc["model"]
+                    .as_str()
+                    .filter(|m| svc["running"] == true && self.models.iter().any(|name| name == m))
+            })
     }
     pub fn usage(&self) -> &Value {
         &self.data["chatgptUsage"]
@@ -259,7 +296,8 @@ fn discover_kairos_models(data: &Value) -> Vec<String> {
         }
     }
     let throughput = &data["vllmThroughput"];
-    if throughput["ready"] != false
+    if throughput["telemetry"]["stale"] != true
+        && throughput["ready"] != false
         && throughput["ok"] != false
         && let Some(model) = throughput["model"]
             .as_str()
@@ -402,6 +440,13 @@ mod tests {
         for bytes in [b"".as_slice(), b"<html>error</html>", b"[]", b"null", b"{}"] {
             assert!(Sample::parse(bytes, "vllmcritic").is_err());
         }
+    }
+    #[test]
+    fn stale_throughput_is_excluded_from_both_graphs() {
+        let s=Sample::parse(br#"{"memory":{"percent":30},"vllmThroughput":{"ok":true,"tps":10,"prefillTps":20,"model":"old","telemetry":{"stale":true}}}"#,"auto").unwrap();
+        assert_eq!((s.tps, s.prefill()), (-1., -1.));
+        assert!(s.current_model().is_none());
+        assert!(s.models.is_empty());
     }
     #[test]
     fn throughput_unready() {

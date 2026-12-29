@@ -6,6 +6,21 @@ Introduce la URL base (`http://kairos:8787`) o la URL completa de métricas (`ht
 
 Se excluyen servicios detenidos y alias que apuntan a otro servicio, y se eliminan duplicados. El rendimiento mostrado corresponde al servicio asociado por Kairos a `vllmThroughput`, no a una suma inventada de todos los modelos.
 
+## Perfiles de Dash y actividad creativa
+
+El panel utiliza `modelFamilies` si ya viene en las métricas. En los servidores Dash con `creative.version = 1` o `trialTelemetry`, si falta ese bloque se consulta `/api/model-families/status` con el mismo origen y prefijo de `/api/metrics`. Solo se inicia durante una lectura del panel abierto o una captura del panel en vivo. Comparte trabajador, sesión y temporizador. El límite es 128 KiB y el plazo es de un segundo. Se conserva solo el estado resumido durante 10 s, incluidos fallos. Si cambian el origen, el motor observado, el modelo, la disponibilidad o la sesión creativa, se invalida la caché. Los fallos de esta consulta no impiden ver los recursos del equipo.
+
+| Perfil | Señal que lo confirma |
+| --- | --- |
+| ULTRA | DeepSeek activo o Hy4.1 listo con ruta |
+| MAX | Flash Next confirmado por el motor observado o NemoChonk listo con ruta |
+| PRO | Glimmer o Qwen 4 listos con ruta |
+| CREATIVO | Controlador en estado activo o manual con modo efectivo `creative`, sin simulación, cierre ni incidencia |
+
+El widget consulta el estado y nunca inicia o detiene motores. Un perfil preparado no se marca como activo. Un conflicto impide seleccionar el perfil. La presencia de ComfyUI o Voz por sí sola no activa Creativo.
+
+El estado de Glimmer procede de `creative`. Las colas y la voz se leen de `audiovisual` y se comprueba la vigencia de cada sonda con `ageMs` y `ttlMs` al procesar o dibujar la muestra. No se consultan directamente los puertos de ComfyUI ni se crean temporizadores para animar el panel. Las gráficas usan el historial local acotado de `tps` y `prefillTps`. Las lecturas de entrada o de prefill completado se rotulan por separado.
+
 ## Uso semanal de GPT / Codex
 
 Para un endpoint que termine en `/api/metrics`, se consulta también `/api/chatgpt/usage-limits` conservando el mismo origen y prefijo. La fuente es la de Kairos Dash: `weeklyUsage` o la ventana semanal más próxima a 10080 minutos en `rateLimits`. `weeklyPace` aporta los días y el inicio/reinicio del ciclo para calcular el presupuesto proporcional exacto. Sin serie semanal se conserva el porcentaje oficial y se indica que no hay serie.

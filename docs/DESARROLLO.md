@@ -2,6 +2,14 @@
 
 Esta guía permite retomar el proyecto sin depender del historial de conversación. El código y los scripts del checkout son la fuente de verdad; confirma su estado antes de aplicar un procedimiento.
 
+## Panel Dash desde 0.7.0
+
+La guía histórica que sigue recoge decisiones de versiones anteriores. Para los perfiles actuales, ver [Conexión](CONEXION.md), `src/profile.rs` y `src/creative.rs`. Las capturas de los ejemplos del README usan datos sintéticos. Se puede añadir `modelFamilies` a una copia del fixture para probar cualquier perfil sin conectar al servidor ni cambiar su estado. Para probar Creativo sin Glimmer usa `creative` con versión 1, `state` igual a `active`, `effective` igual a `creative`, `requested.active` verdadero y `glimmer` igual a `off`, sin generación activa. Las sondas de `audiovisual` necesitan edad y vigencia.
+
+`src/brands.rs` conserva los PNG en el hilo de AppKit y solo decodifica los necesarios. [Procedencia de las marcas](../assets/brands/README.md). Al modificar la barra comprueba el dibujo real en Ajustes y los dos símbolos de rendimiento. El ancho con los cuatro indicadores se mantiene en 166 pt en el Mac de desarrollo.
+
+La copia instalada durante esta revisión estaba en `/Applications`. Comprueba la ruta del proceso antes de instalar, pues `scripts/install.sh` apunta a `~/Applications`. Evita dejar dos copias abiertas. Si hay un ejecutable de Python llamado `swift` en Homebrew, antepón `/usr/bin` al PATH durante el empaquetado para usar el Swift de Apple.
+
 ## 1. Punto de partida y documentación
 
 Estado documentado el **6 de noviembre de 2026**: release estable **v0.4.2**, commit de aplicación `a7a3234`, 25 tests superados y Clippy sin advertencias. La entrega de esta guía añade un commit documental posterior; no altera el binario de v0.4.2. Consulta GitHub para saber si ya existen versiones posteriores.

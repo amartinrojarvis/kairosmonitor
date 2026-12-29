@@ -9,6 +9,7 @@ APP="$PWD/dist/KairosMonitor.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/aarch64-apple-darwin/release/kairosmonitor "$APP/Contents/MacOS/kairosmonitor"
+chmod 755 "$APP/Contents/MacOS/kairosmonitor"
 ICONSET="$PWD/target/KairosMonitor.iconset"
 if [ ! -f target/KairosMonitor.icns ] || [ scripts/icon.swift -nt target/KairosMonitor.icns ]; then
     swift scripts/icon.swift "$ICONSET"

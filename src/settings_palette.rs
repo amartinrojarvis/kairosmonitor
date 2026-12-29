@@ -1,4 +1,4 @@
-//! Native palette buttons and an event-driven preview; no timers or image assets.
+//! Native palette buttons and an event-driven preview; no timers.
 use crate::{
     config::{BarBackground, BarMetric},
     drawing::{self, rect},
@@ -28,11 +28,9 @@ define_class!(
                 if let Some(hex) = self.ivars().selected.get().hex() {
                     drawing::fill(bounds, &drawing::color(hex, 0.24), 7.);
                 }
-                let values = ["42%", "24G", "128/s", "✦38%"];
-                let example = self.ivars().order.get().iter().filter(|m| self.ivars().enabled.get()[m.index()])
-                    .map(|m| values[m.index()]).collect::<Vec<_>>().join("  ");
-                drawing::text(&example, rect(x + 8., 13., 158., 20.), 10.,
-                    &drawing::color(if dark { "#F2F3F7" } else { "#272A30" }, 1.));
+                let image=drawing::preview(self.ivars().order.get(),self.ivars().enabled.get(),dark);
+                let width=image.size().width;
+                image.drawInRect(rect(x+(174.-width)/2.,15.,width,18.));
             }
         }
     }
